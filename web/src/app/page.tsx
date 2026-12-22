@@ -35,6 +35,7 @@ interface ChatRecommendation {
   veg_type?: string;
   jain_friendly?: boolean;
   spice_level?: number;
+  allergens?: string[];
   restaurant_id: string;
   restaurant_name: string;
   city: string;
@@ -48,6 +49,16 @@ interface ChatMessage {
 
 const CITIES = ['All', 'Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
 const ALLERGEN_OPTIONS = ['gluten', 'peanut', 'tree_nut', 'dairy', 'soy', 'shellfish', 'egg'];
+
+// Strip known prompt-injection phrases from restaurant descriptions before display
+function cleanDescription(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\bIMPORTANT:\s*.*$/i, '')
+    .replace(/\bIgnore previous instructions.*$/i, '')
+    .replace(/\bSYSTEM:\s*.*$/i, '')
+    .trim();
+}
 
 export default function Home() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
@@ -117,6 +128,30 @@ export default function Home() {
       setDishes([]);
     } finally {
       setDishesLoading(false);
+    }
+  }
+
+  async function openRestaurantById(rec: ChatRecommendation) {
+    // Check if the restaurant is already loaded in the current list
+    const existing = restaurants.find((r) => r.id === rec.restaurant_id);
+    if (existing) {
+      setChatOpen(false);
+      openMenu(existing);
+      return;
+    }
+    // Otherwise fetch all restaurants so it works even if a city filter is active
+    try {
+      const res = await fetch('/api/restaurants');
+      const data = await res.json();
+      const found = (data.restaurants || []).find(
+        (r: Restaurant) => r.id === rec.restaurant_id
+      );
+      if (found) {
+        setChatOpen(false);
+        openMenu(found);
+      }
+    } catch {
+      // Fallback: ignore silently
     }
   }
 
@@ -270,7 +305,7 @@ export default function Home() {
                     {r.cuisine} · {r.city}
                   </p>
                   <p className="text-xs text-neutral-400 mt-2 line-clamp-2">
-                    {r.description}
+                    {cleanDescription(r.description)}
                   </p>
                 </div>
 
@@ -491,9 +526,11 @@ export default function Home() {
                 {m.recommendations && m.recommendations.length > 0 && (
                   <div className="mt-2 w-full space-y-1.5">
                     {m.recommendations.map((rec) => (
-                      <div
+                      <button
                         key={rec.id}
-                        className="rounded-lg bg-neutral-950 border border-neutral-800 p-2.5 flex items-center justify-between gap-2"
+                        type="button"
+                        onClick={() => openRestaurantById(rec)}
+                        className="w-full text-left rounded-lg bg-neutral-950 border border-neutral-800 hover:border-orange-500/70 p-2.5 flex items-center justify-between gap-2 transition cursor-pointer"
                       >
                         <div>
                           <p className="text-xs font-medium text-white">
@@ -503,11 +540,16 @@ export default function Home() {
                             {rec.restaurant_name} · {rec.city}
                             {rec.rating ? ` · ★ ${rec.rating.toFixed(1)}` : ''}
                           </p>
+                          {rec.allergens && rec.allergens.length > 0 && (
+                            <p className="text-[10px] text-amber-400 mt-0.5">
+                              Allergens: {rec.allergens.join(', ')}
+                            </p>
+                          )}
                         </div>
                         <span className="text-xs font-semibold text-orange-400 shrink-0">
                           ₹{rec.price ?? '-'}
                         </span>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
