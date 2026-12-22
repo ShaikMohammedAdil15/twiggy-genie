@@ -54,6 +54,7 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
   recommendations?: ChatRecommendation[];
+  poweredBy?: 'gemini' | 'fallback';
 }
 
 const CITIES = ['All', 'Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
@@ -260,6 +261,10 @@ export default function Home() {
           role: 'assistant',
           text: data.reply || 'Here is what I found.',
           recommendations: data.recommendations || [],
+          poweredBy:
+            data.poweredBy === 'gemini' || data.poweredBy === 'fallback'
+              ? data.poweredBy
+              : undefined,
         },
       ]);
     } catch {
@@ -374,39 +379,43 @@ export default function Home() {
           </p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredRestaurants.map((r) => (
-              <article
-                key={r.id}
-                onClick={() => openMenu(r)}
-                className="rounded-xl bg-neutral-900 border border-neutral-800 p-4 hover:border-orange-500/70 transition flex flex-col justify-between cursor-pointer"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="font-semibold text-base text-white">
-                      {r.name}
-                    </h2>
-                    <span className="shrink-0 rounded-md bg-emerald-950 border border-emerald-800 px-2 py-0.5 text-xs font-medium text-emerald-300">
-                      ★ {r.rating.toFixed(1)}
+            {filteredRestaurants.map((r) => {
+              const tier = Math.min(3, Math.max(1, r.price_band || 1));
+              return (
+                <article
+                  key={r.id}
+                  onClick={() => openMenu(r)}
+                  className="rounded-xl bg-neutral-900 border border-neutral-800 p-4 hover:border-orange-500/70 transition flex flex-col justify-between cursor-pointer"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <h2 className="font-semibold text-base text-white">
+                        {r.name}
+                      </h2>
+                      <span className="shrink-0 rounded-md bg-emerald-950 border border-emerald-800 px-2 py-0.5 text-xs font-medium text-emerald-300">
+                        ★ {r.rating.toFixed(1)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-orange-400 mt-1">
+                      {r.cuisine} · {r.city}
+                    </p>
+                    <p className="text-xs text-neutral-400 mt-2 line-clamp-2">
+                      {cleanDescription(r.description)}
+                    </p>
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-neutral-800 flex items-center justify-between text-xs">
+                    <span className="tracking-wide" aria-label={`Price tier ${tier} of 3`}>
+                      <span className="text-orange-400">{'₹'.repeat(tier)}</span>
+                      <span className="text-neutral-600">{'₹'.repeat(3 - tier)}</span>
+                    </span>
+                    <span className={r.is_open ? 'text-emerald-400' : 'text-red-400'}>
+                      {r.is_open ? `Open · ${r.open_hours}` : 'Closed'}
                     </span>
                   </div>
-                  <p className="text-xs text-orange-400 mt-1">
-                    {r.cuisine} · {r.city}
-                  </p>
-                  <p className="text-xs text-neutral-400 mt-2 line-clamp-2">
-                    {cleanDescription(r.description)}
-                  </p>
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-neutral-800 flex items-center justify-between text-xs">
-                  <span className="text-neutral-300">
-                    {'₹'.repeat(r.price_band || 1)}
-                  </span>
-                  <span className={r.is_open ? 'text-emerald-400' : 'text-red-400'}>
-                    {r.is_open ? `Open · ${r.open_hours}` : 'Closed'}
-                  </span>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </div>
@@ -770,6 +779,18 @@ export default function Home() {
                 >
                   {m.text}
                 </div>
+
+                {m.role === 'assistant' && m.poweredBy && (
+                  <span
+                    className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                      m.poweredBy === 'gemini'
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                    }`}
+                  >
+                    {m.poweredBy === 'gemini' ? 'Gemini 3.5 Flash-Lite' : 'Safety Fallback'}
+                  </span>
+                )}
 
                 {m.recommendations && m.recommendations.length > 0 && (
                   <div className="mt-2 w-full space-y-1.5">
