@@ -27,6 +27,15 @@ interface Dish {
   rating?: number;
 }
 
+interface CartItem {
+  dishId: string;
+  name: string;
+  price: number;
+  quantity: number;
+  restaurantId: string;
+  restaurantName: string;
+}
+
 interface ChatRecommendation {
   id: string;
   name: string;
@@ -76,6 +85,15 @@ export default function Home() {
   const [vegOnly, setVegOnly] = useState(false);
   const [jainOnly, setJainOnly] = useState(false);
   const [excludedAllergens, setExcludedAllergens] = useState<string[]>([]);
+
+  // Cart & checkout state
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [orderConfirmation, setOrderConfirmation] = useState<{
+    orderId: string;
+    total: number;
+    itemCount: number;
+  } | null>(null);
 
   // Chat panel state
   const [chatOpen, setChatOpen] = useState(false);
@@ -132,14 +150,12 @@ export default function Home() {
   }
 
   async function openRestaurantById(rec: ChatRecommendation) {
-    // Check if the restaurant is already loaded in the current list
     const existing = restaurants.find((r) => r.id === rec.restaurant_id);
     if (existing) {
       setChatOpen(false);
       openMenu(existing);
       return;
     }
-    // Otherwise fetch all restaurants so it works even if a city filter is active
     try {
       const res = await fetch('/api/restaurants');
       const data = await res.json();
@@ -161,6 +177,65 @@ export default function Home() {
         ? prev.filter((a) => a !== allergen)
         : [...prev, allergen]
     );
+  }
+
+  // Cart helpers
+  function addToCart(dish: Dish, restaurant: Restaurant) {
+    setCart((prev) => {
+      const existing = prev.find((item) => item.dishId === dish.id);
+      if (existing) {
+        return prev.map((item) =>
+          item.dishId === dish.id
+            ? { ...item, quantity: item.quantity + 1 }
+            : item
+        );
+      }
+      return [
+        ...prev,
+        {
+          dishId: dish.id,
+          name: dish.name,
+          price: dish.price ?? 0,
+          quantity: 1,
+          restaurantId: restaurant.id,
+          restaurantName: restaurant.name,
+        },
+      ];
+    });
+  }
+
+  function updateQuantity(dishId: string, delta: number) {
+    setCart((prev) =>
+      prev
+        .map((item) =>
+          item.dishId === dishId
+            ? { ...item, quantity: item.quantity + delta }
+            : item
+        )
+        .filter((item) => item.quantity > 0)
+    );
+  }
+
+  function getItemQuantity(dishId: string): number {
+    return cart.find((item) => item.dishId === dishId)?.quantity || 0;
+  }
+
+  const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const cartSubtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const deliveryFee = cart.length > 0 ? 40 : 0;
+  const cartTotal = cartSubtotal + deliveryFee;
+
+  function placeOrder() {
+    if (cart.length === 0) return;
+    const orderId = `TG-${Math.floor(100000 + Math.random() * 900000)}`;
+    setOrderConfirmation({
+      orderId,
+      total: cartTotal,
+      itemCount: cartItemCount,
+    });
+    setCart([]);
+    setCartOpen(false);
+    setSelectedRestaurant(null);
   }
 
   async function sendChatMessage(e: React.FormEvent) {
@@ -231,13 +306,26 @@ export default function Home() {
               AI-first food discovery across 6 Indian cities
             </p>
           </div>
-          <input
-            type="text"
-            placeholder="Search by restaurant or cuisine..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full sm:w-80 rounded-lg bg-neutral-800 border border-neutral-700 px-3 py-2 text-sm text-white placeholder-neutral-400 focus:outline-none focus:border-orange-500"
-          />
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <input
+              type="text"
+              placeholder="Search by restaurant or cuisine..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="flex-1 sm:w-72 rounded-lg bg-neutral-800 border border-neutral-700 px-3 py-2 text-sm text-white placeholder-neutral-400 focus:outline-none focus:border-orange-500"
+            />
+            <button
+              onClick={() => setCartOpen(true)}
+              className="shrink-0 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 px-3.5 py-2 text-sm font-medium text-white flex items-center gap-2 cursor-pointer transition"
+            >
+              <span>Cart</span>
+              {cartItemCount > 0 && (
+                <span className="rounded-full bg-orange-500 text-white text-xs font-bold px-2 py-0.5">
+                  {cartItemCount}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -428,53 +516,213 @@ export default function Home() {
                   No dishes match your selected filters.
                 </p>
               ) : (
-                filteredDishes.map((dish) => (
-                  <div
-                    key={dish.id}
-                    className="rounded-xl bg-neutral-950 border border-neutral-800 p-3.5 flex items-start justify-between gap-3"
-                  >
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border ${
-                            dish.veg_type === 'veg'
-                              ? 'border-emerald-700 text-emerald-400 bg-emerald-950/60'
-                              : dish.veg_type === 'egg'
-                              ? 'border-amber-700 text-amber-400 bg-amber-950/60'
-                              : 'border-red-700 text-red-400 bg-red-950/60'
-                          }`}
-                        >
-                          {dish.veg_type || 'dish'}
+                filteredDishes.map((dish) => {
+                  const qty = getItemQuantity(dish.id);
+                  return (
+                    <div
+                      key={dish.id}
+                      className="rounded-xl bg-neutral-950 border border-neutral-800 p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border ${
+                              dish.veg_type === 'veg'
+                                ? 'border-emerald-700 text-emerald-400 bg-emerald-950/60'
+                                : dish.veg_type === 'egg'
+                                ? 'border-amber-700 text-amber-400 bg-amber-950/60'
+                                : 'border-red-700 text-red-400 bg-red-950/60'
+                            }`}
+                          >
+                            {dish.veg_type || 'dish'}
+                          </span>
+                          <h3 className="font-medium text-sm text-white">
+                            {dish.name}
+                          </h3>
+                          {dish.jain_friendly && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-yellow-950 border border-yellow-800 text-yellow-300">
+                              Jain
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-3 mt-1.5 text-xs text-neutral-400">
+                          {dish.prep_minutes && <span>{dish.prep_minutes} min</span>}
+                          {typeof dish.spice_level === 'number' && (
+                            <span>Spice: {dish.spice_level}/5</span>
+                          )}
+                          {dish.rating && <span>★ {dish.rating.toFixed(1)}</span>}
+                          {dish.allergens && dish.allergens.length > 0 && (
+                            <span className="text-amber-400">
+                              Allergens: {dish.allergens.join(', ')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="text-sm font-semibold text-white">
+                          ₹{dish.price ?? '-'}
                         </span>
-                        <h3 className="font-medium text-sm text-white">
-                          {dish.name}
-                        </h3>
-                        {dish.jain_friendly && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-yellow-950 border border-yellow-800 text-yellow-300">
-                            Jain
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-3 mt-1.5 text-xs text-neutral-400">
-                        {dish.prep_minutes && <span>{dish.prep_minutes} min</span>}
-                        {typeof dish.spice_level === 'number' && (
-                          <span>Spice: {dish.spice_level}/5</span>
-                        )}
-                        {dish.rating && <span>★ {dish.rating.toFixed(1)}</span>}
-                        {dish.allergens && dish.allergens.length > 0 && (
-                          <span className="text-amber-400">
-                            Allergens: {dish.allergens.join(', ')}
-                          </span>
+                        {qty === 0 ? (
+                          <button
+                            onClick={() => addToCart(dish, selectedRestaurant)}
+                            className="rounded-lg bg-orange-500 hover:bg-orange-400 px-3 py-1 text-xs font-semibold text-white cursor-pointer transition"
+                          >
+                            + Add
+                          </button>
+                        ) : (
+                          <div className="flex items-center gap-1.5 bg-neutral-800 border border-neutral-700 rounded-lg px-1.5 py-0.5">
+                            <button
+                              onClick={() => updateQuantity(dish.id, -1)}
+                              className="w-5 h-5 text-sm font-bold text-orange-400 hover:text-white cursor-pointer"
+                            >
+                              −
+                            </button>
+                            <span className="text-xs font-semibold text-white min-w-[16px] text-center">
+                              {qty}
+                            </span>
+                            <button
+                              onClick={() => updateQuantity(dish.id, 1)}
+                              className="w-5 h-5 text-sm font-bold text-orange-400 hover:text-white cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
-                    <div className="text-sm font-semibold text-white shrink-0">
-                      ₹{dish.price ?? '-'}
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cart Drawer Modal */}
+      {cartOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end"
+          onClick={() => setCartOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm h-full bg-neutral-900 border-l border-neutral-700 p-5 flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-4 border-b border-neutral-800">
+              <h2 className="text-lg font-bold text-white">Your Cart</h2>
+              <button
+                onClick={() => setCartOpen(false)}
+                className="rounded-lg bg-neutral-800 hover:bg-neutral-700 px-3 py-1 text-xs text-neutral-200 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            {cart.length === 0 ? (
+              <p className="text-sm text-neutral-400 py-12 text-center">
+                Your cart is empty. Click a restaurant to add dishes!
+              </p>
+            ) : (
+              <>
+                <div className="flex-1 overflow-y-auto py-4 space-y-3">
+                  {cart.map((item) => (
+                    <div
+                      key={item.dishId}
+                      className="rounded-xl bg-neutral-950 border border-neutral-800 p-3 flex items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {item.name}
+                        </p>
+                        <p className="text-[11px] text-neutral-400">
+                          {item.restaurantName} · ₹{item.price} each
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-1.5 bg-neutral-800 border border-neutral-700 rounded-lg px-1.5 py-0.5">
+                          <button
+                            onClick={() => updateQuantity(item.dishId, -1)}
+                            className="w-5 h-5 text-sm font-bold text-orange-400 hover:text-white cursor-pointer"
+                          >
+                            −
+                          </button>
+                          <span className="text-xs font-semibold text-white min-w-[16px] text-center">
+                            {item.quantity}
+                          </span>
+                          <button
+                            onClick={() => updateQuantity(item.dishId, 1)}
+                            className="w-5 h-5 text-sm font-bold text-orange-400 hover:text-white cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <span className="text-xs font-semibold text-white w-12 text-right">
+                          ₹{item.price * item.quantity}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="pt-4 border-t border-neutral-800 space-y-2 text-sm">
+                  <div className="flex justify-between text-neutral-400">
+                    <span>Subtotal</span>
+                    <span>₹{cartSubtotal}</span>
+                  </div>
+                  <div className="flex justify-between text-neutral-400">
+                    <span>Delivery fee</span>
+                    <span>₹{deliveryFee}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-white text-base pt-2 border-t border-neutral-800">
+                    <span>Total</span>
+                    <span>₹{cartTotal}</span>
+                  </div>
+                  <button
+                    onClick={placeOrder}
+                    className="w-full mt-3 rounded-xl bg-orange-500 hover:bg-orange-400 py-2.5 text-sm font-bold text-white cursor-pointer transition"
+                  >
+                    Place Order (Mock)
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Order Confirmation Popup */}
+      {orderConfirmation && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setOrderConfirmation(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-neutral-900 border border-emerald-700 p-6 text-center space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 mx-auto rounded-full bg-emerald-950 border border-emerald-600 flex items-center justify-center text-2xl text-emerald-400">
+              ✓
+            </div>
+            <h2 className="text-xl font-bold text-white">Order Confirmed!</h2>
+            <p className="text-xs text-neutral-400">
+              Order ID:{' '}
+              <span className="text-white font-mono">
+                {orderConfirmation.orderId}
+              </span>
+            </p>
+            <p className="text-sm text-neutral-300">
+              {orderConfirmation.itemCount} item(s) · Total:{' '}
+              <span className="font-bold text-orange-400">
+                ₹{orderConfirmation.total}
+              </span>
+            </p>
+            <button
+              onClick={() => setOrderConfirmation(null)}
+              className="w-full mt-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 py-2 text-sm font-semibold text-white cursor-pointer"
+            >
+              Done
+            </button>
           </div>
         </div>
       )}
