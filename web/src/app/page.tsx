@@ -27,6 +27,25 @@ interface Dish {
   rating?: number;
 }
 
+interface ChatRecommendation {
+  id: string;
+  name: string;
+  price?: number;
+  rating?: number;
+  veg_type?: string;
+  jain_friendly?: boolean;
+  spice_level?: number;
+  restaurant_id: string;
+  restaurant_name: string;
+  city: string;
+}
+
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  recommendations?: ChatRecommendation[];
+}
+
 const CITIES = ['All', 'Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
 const ALLERGEN_OPTIONS = ['gluten', 'peanut', 'tree_nut', 'dairy', 'soy', 'shellfish', 'egg'];
 
@@ -46,6 +65,17 @@ export default function Home() {
   const [vegOnly, setVegOnly] = useState(false);
   const [jainOnly, setJainOnly] = useState(false);
   const [excludedAllergens, setExcludedAllergens] = useState<string[]>([]);
+
+  // Chat panel state
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      role: 'assistant',
+      text: 'Hi! Tell me what you are craving — for example: "spicy veg biryani in Hyderabad under 350" or "Jain South Indian food in Bengaluru".',
+    },
+  ]);
 
   useEffect(() => {
     async function loadRestaurants() {
@@ -98,6 +128,40 @@ export default function Home() {
     );
   }
 
+  async function sendChatMessage(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = chatInput.trim();
+    if (!trimmed || chatLoading) return;
+
+    setMessages((prev) => [...prev, { role: 'user', text: trimmed }]);
+    setChatInput('');
+    setChatLoading(true);
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: trimmed }),
+      });
+      const data = await res.json();
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          text: data.reply || 'Here is what I found.',
+          recommendations: data.recommendations || [],
+        },
+      ]);
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        { role: 'assistant', text: 'Sorry, I could not reach the chat API.' },
+      ]);
+    } finally {
+      setChatLoading(false);
+    }
+  }
+
   const filteredRestaurants = restaurants.filter((r) => {
     const q = searchQuery.toLowerCase();
     return (
@@ -107,7 +171,6 @@ export default function Home() {
     );
   });
 
-  // Apply Veg, Jain, and allergen exclusion filters to dishes
   const filteredDishes = dishes.filter((dish) => {
     if (vegOnly && dish.veg_type?.toLowerCase() !== 'veg') return false;
     if (jainOnly && !dish.jain_friendly) return false;
@@ -378,6 +441,102 @@ export default function Home() {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Floating Chat Button */}
+      {!chatOpen && (
+        <button
+          onClick={() => setChatOpen(true)}
+          className="fixed bottom-5 right-5 z-40 rounded-full bg-orange-500 hover:bg-orange-400 text-white font-semibold px-5 py-3 shadow-lg shadow-orange-950/50 text-sm cursor-pointer transition"
+        >
+          Ask Genie
+        </button>
+      )}
+
+      {/* Slide-out Chat Panel */}
+      {chatOpen && (
+        <div className="fixed bottom-5 right-5 z-50 w-[92vw] max-w-sm h-[500px] max-h-[80vh] rounded-2xl bg-neutral-900 border border-neutral-700 shadow-2xl flex flex-col overflow-hidden">
+          <div className="px-4 py-3 border-b border-neutral-800 bg-neutral-950/80 flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-bold text-orange-400">Twiggy Genie Chat</h3>
+              <p className="text-[11px] text-neutral-400">Ask by city, cuisine, diet, or budget</p>
+            </div>
+            <button
+              onClick={() => setChatOpen(false)}
+              className="text-xs text-neutral-400 hover:text-white px-2 py-1 rounded bg-neutral-800 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-3">
+            {messages.map((m, idx) => (
+              <div
+                key={idx}
+                className={`flex flex-col ${
+                  m.role === 'user' ? 'items-end' : 'items-start'
+                }`}
+              >
+                <div
+                  className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                    m.role === 'user'
+                      ? 'bg-orange-500 text-white'
+                      : 'bg-neutral-800 text-neutral-200'
+                  }`}
+                >
+                  {m.text}
+                </div>
+
+                {m.recommendations && m.recommendations.length > 0 && (
+                  <div className="mt-2 w-full space-y-1.5">
+                    {m.recommendations.map((rec) => (
+                      <div
+                        key={rec.id}
+                        className="rounded-lg bg-neutral-950 border border-neutral-800 p-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <p className="text-xs font-medium text-white">
+                            {rec.name}
+                          </p>
+                          <p className="text-[10px] text-neutral-400">
+                            {rec.restaurant_name} · {rec.city}
+                            {rec.rating ? ` · ★ ${rec.rating.toFixed(1)}` : ''}
+                          </p>
+                        </div>
+                        <span className="text-xs font-semibold text-orange-400 shrink-0">
+                          ₹{rec.price ?? '-'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+            {chatLoading && (
+              <p className="text-xs text-neutral-400">Searching menus...</p>
+            )}
+          </div>
+
+          <form
+            onSubmit={sendChatMessage}
+            className="p-3 border-t border-neutral-800 bg-neutral-950/60 flex gap-2"
+          >
+            <input
+              type="text"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="e.g. spicy veg biryani in Hyderabad under 350"
+              className="flex-1 rounded-lg bg-neutral-800 border border-neutral-700 px-3 py-2 text-xs text-white placeholder-neutral-400 focus:outline-none focus:border-orange-500"
+            />
+            <button
+              type="submit"
+              disabled={chatLoading}
+              className="rounded-lg bg-orange-500 hover:bg-orange-400 disabled:opacity-50 px-3 py-2 text-xs font-semibold text-white cursor-pointer"
+            >
+              Send
+            </button>
+          </form>
         </div>
       )}
     </main>
